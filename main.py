@@ -1,30 +1,56 @@
 from dotenv import load_dotenv
-from langchain.agents import create_agent
 from langchain.tools import tool
-from langchain_core.messages import HumanMessage, AIMessage, SystemMessage
+from langchain_core.prompts import PromptTemplate
 from langchain_ollama import ChatOllama
-from langchain_tavily import TavilySearch
-from pydantic import BaseModel, Field
-from typing import List
- 
+from langchain_core.output_parsers import StrOutputParser
+from langchain_core.callbacks import Bas
+
 load_dotenv()
 
-class Source(BaseModel):
-    """schema for a source used by the model
+@tool
+def get_text_length(text: str) -> int:
+    """Returns the length of the text by chracters
+
+    Args:
+        text (str): the input text
+
+    Returns:
+        int: length of the input text
     """
-    url: str = Field(description="the url of the source")
+    text = text.strip("'\n").strip('"')
+    return len(text)
 
-class AgentResponse(BaseModel):
-    """schema for agent response with the answer and sources"""
-    answer: str = Field(description="the agent's answer to the query")
-    source: List[Source] = Field(default_factory=list, description="list of source to generate the answer")
-llm = ChatOllama(model="llama3.2")
-tools = [TavilySearch()]
-agent = create_agent(model=llm, tools=tools, response_format=AgentResponse)
-
-
-def main():
-    result = agent.invoke({"messages": HumanMessage(content="search for 3 job posting for AI engineer in bengaluru on Linkedin.")})
-    print(result)
 if __name__ == "__main__":
-    main()
+    print(f"ReAct agent in action...")
+    tools = [get_text_length]
+
+    template = """Answer the following questions as best you can. You have access to the following tools:
+
+                {tools}
+
+                Use the following format:
+
+                Question: the input question you must answer
+                Thought: you should always think about what to do
+                Action: the action to take, should be one of [{tool_names}]
+                Action Input: the input to the action
+                Observation: the result of the action
+                ... (this Thought/Action/Action Input/Observation can repeat N times)
+                Thought: I now know the final answer
+                Final Answer: the final answer to the original input question
+
+                Begin!
+
+                Question: {input}
+                Thought:
+            """
+    prompt = PromptTemplate.from_template(template=template).partial(
+        tools="\n".join([f"{tool.name}: {tool.description}" for tool in tools]), tool_names=", ".join([t.name for t in tools]))
+    
+    llm = ChatOllama(model="llama3.2", temperature=0, stop=["\nObservation"])
+
+    agent = {"input": lambda x: x["input"]} | prompt | llm | StrOutputParser()
+
+    result = agent.invoke({"input": "what is the length of 'Cat' in chracters?"})
+
+    print(result)
