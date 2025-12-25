@@ -1,56 +1,62 @@
+from typing import List
 from dotenv import load_dotenv
-from langchain.tools import tool
-from langchain_core.prompts import PromptTemplate
+from langchain_core.messages import HumanMessage, ToolMessage
+from langchain.tools import BaseTool, tool
 from langchain_ollama import ChatOllama
-from langchain_core.output_parsers import StrOutputParser
-from langchain_core.callbacks import Bas
+from callbacks import AgentCallbackHandler
+
 
 load_dotenv()
 
 @tool
 def get_text_length(text: str) -> int:
-    """Returns the length of the text by chracters
-
-    Args:
-        text (str): the input text
-
-    Returns:
-        int: length of the input text
-    """
+    """Returns the length of a text by characters"""
+    print(f"get_text_length enter with {text}")
     text = text.strip("'\n").strip('"')
     return len(text)
 
+@tool
+def get_word_count(text: str) -> int:
+    """Returns number of words in the input text"""
+    return len(text.split(' '))
+
+def find_tool_by_name(tools: List[BaseTool], tool_name: str):
+    for tool in tools:
+        if tool.name == tool_name:
+            return tool
+    raise ValueError(f"Tool with name {tool_name} not found")
+
 if __name__ == "__main__":
-    print(f"ReAct agent in action...")
-    tools = [get_text_length]
+    print("langchain tools: ")
+    tools = [get_text_length, get_word_count]
 
-    template = """Answer the following questions as best you can. You have access to the following tools:
+    llm = ChatOllama(
+        model="llama3.2",
+        temperature=0,
+        callbacks=[AgentCallbackHandler()]
+    )
 
-                {tools}
+    llm_with_tools = llm.bind_tools(tools)
+    messages = [HumanMessage(content="what is the length of the word: Supreme")]
 
-                Use the following format:
+    while True:
+        ai_message = llm_with_tools.invoke(messages)
+        tool_calls = getattr(ai_message, "tool_calls", None) or []
 
-                Question: the input question you must answer
-                Thought: you should always think about what to do
-                Action: the action to take, should be one of [{tool_names}]
-                Action Input: the input to the action
-                Observation: the result of the action
-                ... (this Thought/Action/Action Input/Observation can repeat N times)
-                Thought: I now know the final answer
-                Final Answer: the final answer to the original input question
+        if len(tool_calls) > 0:
+            messages.append(ai_message)
+            for tool_call in tool_calls:
+                tool_name = tool_call.get("name")
+                tool_args = tool_call.get("args", {})
+                tool_call_id = tool_call.get("id")
 
-                Begin!
+                tool_to_use = find_tool_by_name(tools, tool_name)
+                observation = tool_to_use.invoke(tool_args)
+                print(f"Observation={observation}")
 
-                Question: {input}
-                Thought:
-            """
-    prompt = PromptTemplate.from_template(template=template).partial(
-        tools="\n".join([f"{tool.name}: {tool.description}" for tool in tools]), tool_names=", ".join([t.name for t in tools]))
-    
-    llm = ChatOllama(model="llama3.2", temperature=0, stop=["\nObservation"])
-
-    agent = {"input": lambda x: x["input"]} | prompt | llm | StrOutputParser()
-
-    result = agent.invoke({"input": "what is the length of 'Cat' in chracters?"})
-
-    print(result)
+                messages.append(
+                    ToolMessage(content=str(observation), tool_call_id=tool_call_id)
+                )
+            continue
+        print(ai_message.content)
+        break
